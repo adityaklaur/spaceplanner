@@ -21,6 +21,9 @@ for _cache in ['.dash_cache']:
 
 app = Dash(
     __name__,
+    # The original Dash dashboard lives at /classic/; the React web console
+    # (frontend/, served by api.routes) is mounted at /.
+    url_base_pathname="/classic/",
     suppress_callback_exceptions=True,
     update_title=None,
     title="SpacePlanner Mission Control",
@@ -1084,6 +1087,9 @@ def update(duration, threshold, n_intervals):
 # ─────────────────────────────────────────
 server = app.server
 
+from api.routes import bp as _web_api  # noqa: E402  (needs `server` to exist)
+
+server.register_blueprint(_web_api)
 
 @server.get('/health')
 def health():

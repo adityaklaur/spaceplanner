@@ -67,3 +67,10 @@ The displayed Δv is intentionally labelled as a screening estimate. It is not a
 ## Deployment target
 
 Railway is the recommended deployment platform for the current Dash/Gunicorn/Docker architecture.
+
+### Phase 9 — Web console and screening accuracy
+- React + Three.js console: textured day/night 3D globe, ground-track map with terminator, playback timeline
+- Vectorized SGP4 with velocities; 30 s screening grid refined by 1 s SGP4 re-propagation
+- All-pairs ranking with range-vs-time charts; docked/formation objects separated from conjunctions
+- JSON API (`/api/meta`, `/api/scenario`, custom TLE upload), CelesTrak group selector with 2 h caching
+- Multi-stage Docker build; original Dash dashboard kept at `/classic/`

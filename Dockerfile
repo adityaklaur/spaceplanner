@@ -1,3 +1,12 @@
+# ── Stage 1: build the React web console ────────────────────────────────────
+FROM node:22-slim AS web
+WORKDIR /web
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+# ── Stage 2: Python API + Dash (serves the built console) ───────────────────
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -12,6 +21,7 @@ RUN python -m pip install --upgrade pip && \
     pip install -r requirements.txt
 
 COPY . .
+COPY --from=web /web/dist ./frontend/dist
 
 ENV PORT=8080
 EXPOSE 8080
