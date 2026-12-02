@@ -9,8 +9,8 @@ from astropy.utils import iers
 iers.conf.auto_download = False
 
 
-def eci_to_latlon(positions_km, times, epoch):
-    """Convert SGP4 TEME positions to geodetic latitude/longitude.
+def eci_to_geodetic(positions_km, times, epoch):
+    """Convert SGP4 TEME positions to geodetic latitude, longitude and height.
 
     Parameters
     ----------
@@ -37,4 +37,14 @@ def eci_to_latlon(positions_km, times, epoch):
     teme = TEME(cart, obstime=obstimes)
     itrs = teme.transform_to(ITRS(obstime=obstimes))
     geodetic = itrs.earth_location.geodetic
-    return np.asarray(geodetic.lat.deg), np.asarray(geodetic.lon.deg)
+    return (
+        np.asarray(geodetic.lat.deg),
+        np.asarray(geodetic.lon.deg),
+        np.asarray(geodetic.height.to_value(u.km)),
+    )
+
+
+def eci_to_latlon(positions_km, times, epoch):
+    """Convert SGP4 TEME positions to geodetic latitude/longitude."""
+    lat, lon, _height = eci_to_geodetic(positions_km, times, epoch)
+    return lat, lon

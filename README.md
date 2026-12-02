@@ -1,136 +1,162 @@
-# 🛰️ SpacePlanner — Multi-Satellite Conjunction Screening Dashboard
+# 🛰️ SpacePlanner — Satellite Conjunction Screening Console
 
-SpacePlanner is an educational mission-control dashboard that loads a current TLE snapshot, propagates several Earth-orbiting satellites with SGP4, visualizes their ground tracks and 3D trajectories, and screens satellite pairs for close approaches.
+SpacePlanner loads current TLEs from CelesTrak, propagates the satellites with **SGP4** and screens every pair for close approaches. The results are shown in an interactive mission-control console: a real-time **3D globe** with day/night lighting, **ground tracks**, a playback **timeline** and an explainable decision layer for each flagged conjunction.
 
-## What is implemented
+![3D globe view](docs/console-globe.jpg)
 
-- Current TLE snapshot from **CelesTrak GP data** with an offline fallback
-- Direct **SGP4** propagation from a common simulation epoch (current UTC for online TLEs)
-- TEME → ITRS → geodetic latitude/longitude conversion with **Astropy**
-- Interactive **Dash + Plotly** mission-control interface
-- 2D ground tracks and 3D orbital paths
-- Pairwise closest-approach screening using interpolation between propagation samples
-- Interactive screening-threshold control (10–1000 km)
-- Risk prioritisation score using miss distance, lead time, and relative speed
-- Transparent autonomous decision layer (WATCH / MONITOR / PREPARE / ESCALATE)
-- First-order maneuver screening / estimated Δv guidance
-- `/health` endpoint for deployment health checks
-- Docker deployment configuration suitable for Railway
+![Ground-track view](docs/console-map.jpg)
 
-> **Important:** The conjunction and maneuver outputs are educational screening estimates. They are not operational collision probability (Pc) calculations and do not replace covariance-based conjunction assessment or flight-dynamics review.
+> **Important:** conjunction and maneuver outputs are educational screening estimates. They are not an operational probability of collision (Pc) and do not replace covariance-based conjunction assessment or flight-dynamics review.
+
+## Features
+
+**Web console** (`/`, React + Three.js)
+- Photo-real 3D Earth: NASA Blue Marble day texture, city lights on the night side, ocean sun-glint and an atmosphere glow. Earth is rotated by Greenwich sidereal time and lit by the true sun direction for the simulated instant.
+- Orbits drawn in the inertial (TEME) frame, with fading trails behind each satellite. Click any satellite to inspect it, or follow it with the camera.
+- 2D ground-track map with a live day/night terminator and city lights.
+- Timeline with play/pause, 1×–1200× speed, scrubbing, and markers at each flagged time of closest approach (TCA).
+- Conjunction panel: all-pairs ranking, flagged events with P1–P4 decisions and Δv estimates, and a log-scale range-vs-time chart. Click the chart to seek.
+- Live readouts per object: altitude, speed, sub-satellite point, mean orbital elements and TLE age.
+- Pick any of 12 CelesTrak groups, or paste your own TLEs.
+- Shareable URL state (`#group=stations&n=10&h=6&km=50`) and keyboard shortcuts (Space, ←/→, Esc, L).
+- Responsive layout that works on phones.
+
+**Screening engine**
+- Vectorized SGP4 propagation (`sgp4_array`) with velocities.
+- Coarse-to-fine closest approach: the trajectory is sampled on a 30 s grid with a linear-interpolated minimum in each interval. The best local minima are then re-propagated with SGP4 at 1 s resolution and polished with a parabolic fit. Relative speed comes from the SGP4 velocity vectors.
+- **Docked / formation detection.** ISS and Tiangong modules share one orbit in CelesTrak data, so a naive screen reports them as 0 km "collisions". Pairs that stay inside the threshold for the whole window at near-zero relative speed are labelled DOCKED and excluded from alerts.
+- Transparent risk score and decision layer: WATCH / MONITOR / PREPARE / ESCALATE, with a linearized Δv screening estimate.
+- Polite CelesTrak usage: each group is cached for 2 hours, a stale copy is served if a later fetch fails, and the bundled sample TLEs are the offline fallback.
+
+**Classic dashboard** — the original Dash/Plotly dashboard is still available at `/classic/`.
 
 ## Architecture
 
 ```text
-CelesTrak GP TLE snapshot
-          │
-          ▼
-      TLE parser
-          │
-          ▼
-   SGP4 propagation
-          │
-    ┌─────┴─────┐
-    ▼           ▼
-TEME → ITRS   Pairwise trajectory screening
-    │           │
-    ▼           ▼
-Ground track  Closest approach / risk score
-    │           │
-    └─────┬─────┘
-          ▼
-      Dash / Plotly
-          │
-          ▼
-  Mission-control UI
+CelesTrak GP (TLE)  ──►  tle_fetcher (2 h cache, offline fallback)
+                                   │
+                                   ▼
+                     SGP4 (vectorized, TEME r & v)
+                                   │
+        ┌──────────────────────────┼──────────────────────────┐
+        ▼                          ▼                          ▼
+ TEME → ITRS → geodetic   pairwise screening            orbital elements
+   (Astropy)              30 s grid → 1 s SGP4 refine
+        │                 docked/formation filter
+        │                          │
+        │                 decision layer (ai/)
+        └──────────────┬───────────┘
+                       ▼
+          Flask JSON API  /api/scenario  (gzip, LRU cache)
+                       │
+        ┌──────────────┴───────────────┐
+        ▼                              ▼
+ React + Three.js console (/)    Dash dashboard (/classic/)
 ```
 
 ## Project structure
 
 ```text
 spaceplanner/
-├── ai/
-│   └── mission_planner.py       # autonomous decision/prioritisation layer
-├── dashboard/
-│   └── app.py                  # Dash application + /health endpoint
+├── ai/mission_planner.py      # decision layer (P1–P4, rationale, Δv)
+├── api/
+│   ├── scenario.py            # builds the full screening scenario (JSON)
+│   └── routes.py              # /api/meta, /api/scenario, static console
+├── dashboard/app.py           # Flask server, Dash classic dashboard, /health
 ├── orbit/
-│   ├── tle_fetcher.py          # CelesTrak + offline fallback
-│   ├── tle_loader.py           # TLE → SGP4 wrapper
-│   ├── propagator.py           # SGP4 propagation
-│   ├── groundtrack.py          # TEME → ITRS → lat/lon
-│   ├── predict_collision.py    # closest-approach screening
-│   ├── avoidance.py            # response guidance
-│   ├── optimizer.py            # linearized maneuver estimate
-│   └── sample_tles.txt         # offline demo TLEs
-├── tests/
-│   ├── test_collision.py
-│   └── test_tle.py
-├── Dockerfile
-├── requirements.txt
+│   ├── tle_fetcher.py         # CelesTrak groups, caching, TLE parsing
+│   ├── tle_loader.py          # TLE → SGP4 wrapper
+│   ├── propagator.py          # vectorized SGP4 (positions + velocities)
+│   ├── groundtrack.py         # TEME → ITRS → lat/lon/height
+│   ├── predict_collision.py   # interpolated + refined closest approach
+│   ├── avoidance.py           # response guidance
+│   └── optimizer.py           # linearized Δv estimate
+├── frontend/                  # Vite + React + TypeScript + react-three-fiber
+│   ├── src/components/        # Globe, GroundMap, Timeline, panels, chart
+│   └── public/textures/       # Earth textures
+├── tests/                     # unittest suite (engine, API, app smoke)
+├── Dockerfile                 # multi-stage: builds the console, then Python
 └── main.py
 ```
 
 ## Run locally
 
-Python 3.12 is recommended.
+Requirements: Python 3.12 and Node.js 20+.
 
 ```bash
+# 1. Python backend
 python3.12 -m venv .venv
-source .venv/bin/activate      # Windows: .venv\Scripts\activate
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+
+# 2. Build the web console once
+cd frontend && npm install && npm run build && cd ..
+
+# 3. Start the server
 python main.py
 ```
 
-Open `http://127.0.0.1:8050`.
+Open `http://127.0.0.1:8050` for the console or `http://127.0.0.1:8050/classic/` for the Dash dashboard. Press `Ctrl+C` to stop.
 
-### Production-style local run
+**Frontend development with hot reload:** keep `python main.py` running, then in another terminal run `cd frontend && npm run dev` and open `http://localhost:5173`. API calls are proxied to port 8050.
+
+**Production-style run:**
 
 ```bash
 gunicorn dashboard.app:server --bind 0.0.0.0:8050 --workers 1 --threads 4 --timeout 120
 ```
 
+## API
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/meta` | Available CelesTrak groups, parameter limits, disclaimer |
+| `GET /api/scenario?group=stations&satellites=10&hours=6&threshold=50` | Propagate and screen a CelesTrak group (`group=offline` uses the bundled TLEs) |
+| `POST /api/scenario` `{"tle_text": "...", "hours": 6, "threshold": 50}` | Screen pasted TLEs (2- or 3-line format) |
+| `GET /health` | Health check |
+
+A scenario contains the per-object tracks (TEME, lat/lon/alt, speed), orbital elements, every screened pair (miss distance, TCA, relative speed, score, docked flag, range series for the closest pairs) and the decision-layer output for flagged events.
+
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -v
+TLE_OFFLINE=1 python -m unittest discover -s tests -v
+cd frontend && npm run lint && npm run build
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs both on every push.
 
 ## Configuration
 
-Optional environment variables:
-
 | Variable | Default | Purpose |
 |---|---:|---|
-| `PORT` | `8050` locally | Web server port; Railway injects its own value |
-| `TLE_GROUP` | `weather` | CelesTrak GP group to fetch |
-| `TLE_OFFLINE` | `0` | Set to `1` to skip network fetching and use bundled sample TLEs |
-| `COLLISION_THRESHOLD_KM` | `50` | Screening threshold in km |
-| `PROPAGATION_STEPS` | `60` | Samples per simulation window |
-| `SATELLITE_LIMIT` | `5` | Number of TLE objects to load (2–15) |
+| `PORT` | `8050` locally | Web server port; Railway/Render inject their own |
+| `TLE_GROUP` | `stations` (console), `weather` (classic) | Default CelesTrak group |
+| `TLE_OFFLINE` | `0` | `1` = never call CelesTrak; use the bundled sample TLEs |
+| `COLLISION_THRESHOLD_KM` | `50` | Classic dashboard screening threshold |
+| `PROPAGATION_STEPS` | `60` | Classic dashboard samples per window |
+| `SATELLITE_LIMIT` | `5` | Classic dashboard object count (2–15) |
 
-## Deploy to Railway
+## Deploy
 
-The repository includes a `Dockerfile`; Railway can build directly from GitHub. A GitHub Actions workflow also compiles the project and runs the unit/smoke tests on each push.
+The `Dockerfile` is multi-stage: it builds the React console with Node, then copies it into the Python image, so no extra build step is needed.
 
-1. Push this completed version to the GitHub repository.
-2. In Railway, choose **New Project → Deploy from GitHub repo**.
-3. Select the `spaceplanner` repository.
-4. Railway will detect the `Dockerfile` and build the service.
-5. In **Settings → Healthcheck**, set the path to `/health`.
-6. In **Networking**, click **Generate Domain**.
-7. Open the generated public URL.
-
-The Docker command listens on Railway's injected `$PORT` value.
+- **Railway:** New Project → Deploy from GitHub repo → select this repo. Railway detects the Dockerfile. Set the health-check path to `/health` and generate a domain.
+- **Render:** `render.yaml` uses the Docker runtime with `/health` as the health check.
 
 ## Scientific notes
 
-- TLEs are intended to be propagated with SGP4; SpacePlanner therefore uses SGP4 directly rather than converting TLE state vectors into another two-body propagation model.
-- SGP4 output is in the TEME frame. Ground-track conversion uses Astropy's TEME → ITRS transformation.
-- Closest approach is estimated by linearly interpolating the relative position between adjacent sampled trajectory points instead of checking only the discrete sample positions.
-- The autonomous decision layer is a transparent expert system; it is **not a trained ML model**.
-- The displayed risk score is a **prioritisation score**, not a probability of collision.
-- The displayed Δv is a **linearized screening estimate** intended to compare response urgency. A real maneuver plan requires high-fidelity propagation, spacecraft constraints, covariance data, and operator review.
+- TLEs are propagated with SGP4, the model they are fitted for; positions are in the TEME frame.
+- Ground tracks use Astropy's TEME → ITRS transformation. The 3D Earth is rotated by GMST (IAU-82, the angle TEME is tied to), and the sun direction uses a low-precision solar ephemeris. Both are for display only.
+- Closest approach is found on a 30 s grid and then refined by direct SGP4 re-propagation at 1 s. A unit test checks that the refined TCA has near-zero range rate and that no denser sample beats it.
+- Docked/formation detection: the range stays inside the threshold for the whole window and the median relative speed is below 0.05 km/s.
+- The risk score is a prioritisation score, not a probability. The Δv is a linearized screening estimate, not an executable maneuver.
+- TLE accuracy degrades with age. The console warns when an element set is more than 14 days from the window start, and pasted TLEs older than 3 days start the window at their own epoch.
 
 ## Future upgrades
 
-For a research/production-grade extension, the next steps would be covariance-aware probability of collision, higher-fidelity force models, maneuver candidate re-propagation, conjunction data message ingestion, persistent alert history, authentication, and a validated ML model trained on real conjunction outcomes rather than synthetic labels.
+Covariance-aware Pc, CDM ingestion, higher-fidelity force models, maneuver re-propagation, persistent alert history, authentication and a validated ML model trained on real conjunction outcomes.
+
+## Credits
+
+Earth textures (NASA Blue Marble / Black Marble derivatives) come from the [three-globe](https://github.com/vasturiano/three-globe) examples. Orbital data comes from [CelesTrak](https://celestrak.org).
