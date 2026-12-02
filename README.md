@@ -1,5 +1,7 @@
 # 🛰️ SpacePlanner — Satellite Conjunction Screening Console
 
+**Live demo: https://spaceplanner-two.vercel.app**
+
 SpacePlanner loads current TLEs from CelesTrak, propagates the satellites with **SGP4** and screens every pair for close approaches. The results are shown in an interactive mission-control console: a real-time **3D globe** with day/night lighting, **ground tracks**, a playback **timeline** and an explainable decision layer for each flagged conjunction.
 
 ![3D globe view](docs/console-globe.jpg)
@@ -141,6 +143,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs both on every push.
 
 The `Dockerfile` is multi-stage: it builds the React console with Node, then copies it into the Python image, so no extra build step is needed.
 
+- **Vercel:** `Dockerfile.vercel` is the same image listening on port 80. Vercel detects it and runs the container as a function (scale-to-zero, so the first request after ~5 idle minutes is a cold start). Deploy with `vercel deploy --prod`, or link the project to this GitHub repo for deploys on every push. This is how the live demo is hosted.
 - **Railway:** New Project → Deploy from GitHub repo → select this repo. Railway detects the Dockerfile. Set the health-check path to `/health` and generate a domain.
 - **Render:** `render.yaml` uses the Docker runtime with `/health` as the health check.
 
